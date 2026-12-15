@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小雞過馬路</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    background: #87CEEB;
+    font-family: "Microsoft JhengHei", "PingFang TC", sans-serif;
+    overflow: hidden;
+  }
+  #game {
+    position: relative;
+    border: 4px solid #333;
+    background: #2E7D32;
+    box-shadow: 0 0 20px rgba(0,0,0,0.3);
+  }
+  canvas {
+    display: block;
+    background: #2E7D32;
+  }
+  #ui {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    color: #fff;
+    font-size: 24px;
+    font-weight: bold;
+    text-shadow: 2px 2px 0 #000;
+    pointer-events: none;
+    z-index: 10;
+  }
+  #msg {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: #fff;
+    font-size: 48px;
+    font-weight: bold;
+    text-align: center;
+    text-shadow: 4px 4px 0 #000;
+    pointer-events: none;
+    z-index: 20;
+    display: none;
+  }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.5);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 30;
+  }
+  #overlay button {
+    margin-top: 20px;
+    padding: 12px 24px;
+    font-size: 20px;
+    font-family: inherit;
+    font-weight: bold;
+    cursor: pointer;
+    background: #4CAF50;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    box-shadow: 0 4px 0 #388E3C;
+  }
+  #overlay button:active { transform: translateY(2px); box-shadow: 0 2px 0 #388E3C; }
+  .hint {
+    margin-top: 14px;
+    color: #fff;
+    font-size: 16px;
+    text-shadow: 1px 1px 0 #000;
+  }
+</style>
+</head>
+<body>
+
+<div id="game">
+  <div id="ui">分數: 0</div>
+  <div id="msg">過關成功！</div>
+  <div id="overlay">
+    <div id="overlayMsg">遊戲結束</div>
+    <button id="restartBtn">再玩一次</button>
+  </div>
+  <canvas id="canvas" width="400" height="500"></canvas>
+  <div class="hint">方向鍵 / WASD 移動</div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const ui = document.getElementById('ui');
+const msg = document.getElementById('msg');
+const overlay = document.getElementById('overlay');
+const overlayMsg = document.getElementById('overlayMsg');
+const restartBtn = document.getElementById('restartBtn');
+
+const COLS = 10;
+const ROWS = 9;
+const TILE = 40;
+const W = canvas.width = COLS * TILE;
+const H = canvas.height = ROWS * TILE;
+
+const CAR_COLORS = ['#F44336', '#2196F3', '#FF9800', '#9C27B0', '#FFEB3B'];
+const LOG_COLORS = ['#5D4037', '#795548'];
+
+let score = 0;
+let gameOver = false;
+let won = false;
+
+const keys = {};
+
+window.addEventListener('keydown', e => {
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d','W','A','S','D'].includes(e.key)) {
+    e.preventDefault();
+  }
+  keys[e.key] = true;
+});
+window.addEventListener('keyup', e => keys[e.key] = false);
+
+const chicken = {
+  x: COLS / 2,
+  y: ROWS - 1,
+  w: 28,
+  h: 28,
+  speed: 1,
+  dir: 0 // -1 left, 1 right
+};
+
+const lanes = []; // y row -> {type:'car'|'log', dir, speed, color, width}
+for (let r = 0; r < ROWS; r++) {
+  if (r === 0 || r === ROWS - 1) {
+    lanes.push(null); // grass / goal
+    continue;
+  }
+  const isCar = Math.random() < 0.6;
+  lanes.push({
+    type: isCar ? 'car' : 'log',
+    dir: Math.random() < 0.5 ? 1 : -1,
+    speed: 1 + Math.random() * 2,
+    color: isCar ? CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)] : LOG_COLORS[Math.floor(Math.random() * LOG_COLORS.length)],
+    width: isCar ? 2 : 3,
+    offset: Math.random() * TILE
+  });
+}
+
+function reset() {
+  score = 0;
+  gameOver = false;
+  won = false;
+  chicken.x = COLS / 2;
+  chicken.y = ROWS - 1;
+  ui.textContent = '分數: 0';
+  msg.style.display = 'none';
+  overlay.style.display = 'none';
+  for (let r = 0; r < ROWS; r++) {
+    if (lanes[r]) lanes[r].offset = Math.random() * TILE;
+  }
+}
+
+function update() {
+  if (gameOver) return;
+
+  // move chicken
+  let moved = false;
+  if (keys['ArrowUp'] || keys['w'] || keys['W']) { chicken.y -= chicken.speed; chicken.dir = 0; moved = true; }
+  if (keys['ArrowDown'] || keys['s'] || keys['S']) { chicken.y += chicken.speed; chicken.dir = 0; moved = true; }
+  if (keys['ArrowLeft'] || keys['a'] || keys['A']) { chicken.x -= chicken.speed; chicken.dir = -1; moved = true; }
+  if (keys['ArrowRight'] || keys['d'] || keys['D']) { chicken.x += chicken.speed; chicken.dir = 1; moved = true; }
+
+  // clamp
+  chicken.x = Math.max(0, Math.min(COLS - 1, chicken.x));
+  chicken.y = Math.max(0, Math.min(ROWS - 1, chicken.y));
+
+  // lane movement carries chicken
+  const lane = lanes[Math.floor(chicken.y)];
+  if (lane && lane.type === 'log') {
+    chicken.x += lane.dir * lane.speed * 0.5;
+  }
+
+  // bounds wrap / death
+  if (chicken.x < 0 || chicken.x > COLS - 1) {
+    if (lane && lane.type === 'log') {
+      // fell off log
+      die();
+    } else {
+      chicken.x = Math.max(0, Math.min(COLS - 1, chicken.x));
+    }
+  }
+
+  // collision with cars
+  const laneC = lanes[Math.floor(chicken.y)];
+  if (laneC && laneC.type === 'car') {
+    const cx = ((chicken.x * TILE + TILE / 2 + laneC.offset) % (TILE * COLS) + TILE * COLS) % (TILE * COLS);
+    const carLeft = cx - laneC.width * TILE / 2;
+    const carRight = cx + laneC.width * TILE / 2;
+    const chLeft = chicken.x * TILE + 4;
+    const chRight = chicken.x * TILE + TILE - 4;
+    if (chRight > carLeft && chLeft < carRight) {
+      die();
+    }
+  }
+
+  // reached top
+  if (chicken.y <= 0.2) {
+    won = true;
+    gameOver = true;
+    score += 10;
+    ui.textContent = '分數: ' + score;
+    msg.textContent = '過關成功！';
+    msg.style.display = 'block';
+    overlayMsg.textContent = '恭喜過關！';
+    overlay.style.display = 'flex';
+  }
+}
+
+function die() {
+  gameOver = true;
+  score = Math.max(0, score - 5);
+  ui.textContent = '分數: ' + score;
+  msg.textContent = '被撞了！';
+  msg.style.display = 'block';
+  overlayMsg.textContent = '遊戲結束';
+  overlay.style.display = 'flex';
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  // draw lanes
+  for (let r = 0; r < ROWS; r++) {
+    const lane = lanes[r];
+    const yy = r * TILE;
+
+    if (!lane) {
+      // grass
+      ctx.fillStyle = r === 0 ? '#4CAF50' : '#8BC34A';
+      ctx.fillRect(0, yy, W, TILE);
+      if (r === 0) {
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 20px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('終點', W / 2, yy + 28);
+        ctx.textAlign = 'start';
+      }
+      continue;
+    }
+
+    // road
+    ctx.fillStyle = '#444';
+    ctx.fillRect(0, yy, W, TILE);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 10]);
+    ctx.beginPath();
+    ctx.moveTo(0, yy + TILE / 2);
+    ctx.lineTo(W, yy + TILE / 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // moving objects
+    ctx.fillStyle = lane.color;
+    const count = lane.type === 'car' ? 4 : 2;
+    for (let i = 0; i < count; i++) {
+      const baseX = (i * (TILE * COLS / count) + lane.offset) % (TILE * COLS);
+      const drawX = baseX < 0 ? baseX + TILE * COLS : baseX;
+      const ow = lane.width * TILE;
+      const oy = yy + 6;
+      const oh = TILE - 12;
+      if (lane.type === 'car') {
+        ctx.fillRect(drawX - ow / 2, oy, ow, oh);
+        ctx.fillStyle = '#000';
+        ctx.fillRect(drawX - ow / 2 + 4, oy + oh - 6, 8, 6);
+        ctx.fillRect(drawX + ow / 2 - 12, oy + oh - 6, 8, 6);
+        ctx.fillStyle = lane.color;
+      } else {
+        // log with rings
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(drawX - ow / 2, oy, ow, oh, 4) : ctx.fillRect(drawX - ow / 2, oy, ow, oh);
+        ctx.fill();
+        ctx.strokeStyle = '#3E2723';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(drawX - ow / 4, oy + oh / 2, 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(drawX + ow / 4, oy + oh / 2, 6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // draw chicken
+  const cx = chicken.x * TILE + TILE / 2;
+  const cy = chicken.y * TILE + TILE / 2;
+  ctx.fillStyle = '#FFEB3B';
+  ctx.beginPath();
+  ctx.arc(cx, cy - 4, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FFA000';
+  ctx.beginPath();
+  ctx.arc(cx, cy + 4, 10, 0, Math.PI * 2);
+  ctx.fill();
+  // head direction
+  ctx.fillStyle = '#000';
+  const hx = cx + chicken.dir * 6;
+  ctx.beginPath();
+  ctx.arc(hx, cy - 8, 3, 0, Math.PI * 2);
+  ctx.fill();
+  // wing
+  ctx.fillStyle = '#FFC107';
+  ctx.beginPath();
+  ctx.arc(cx - chicken.dir * 6, cy, 6, 0, Math.PI * 2);
+  ctx.fill();
+  // feet
+  ctx.fillStyle = '#FF9800';
+  ctx.fillRect(cx - 5, cy + 10, 4, 4);
+  ctx.fillRect(cx + 1, cy + 10, 4, 4);
+
+  // grid lines
+  ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= COLS; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * TILE, 0);
+    ctx.lineTo(i * TILE, H);
+    ctx.stroke();
+  }
+  for (let i = 0; i <= ROWS; i++) {
+    ctx.beginPath();
+    ctx.moveTo(0, i * TILE);
+    ctx.lineTo(W, i * TILE);
+    ctx.stroke();
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+restartBtn.addEventListener('click', reset);
+
+reset();
+loop();
+</script>
+
+</body>
+</html>
